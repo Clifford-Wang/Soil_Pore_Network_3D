@@ -1,0 +1,85 @@
+name: Native CUDA Pore Network Release
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/build-pnm.yml'
+      - '.private/pnm/source.enc'
+      - 'config_pnm.txt'
+
+permissions:
+  contents: write
+
+jobs:
+  windows-native-cuda:
+    runs-on: windows-2022
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install CUDA compiler
+        uses: Jimver/cuda-toolkit@v0.2.36
+        with:
+          cuda: '12.8.1'
+          method: 'network'
+          sub-packages: '["nvcc", "cudart", "visual_studio_integration"]'
+          use-github-cache: true
+      - name: Decrypt private source in ephemeral runner
+        shell: bash
+        env:
+          PNM_BUILD_KEY: ${{ secrets.PNM_BUILD_KEY }}
+        run: |
+          set -euo pipefail
+          test -n "${PNM_BUILD_KEY:-}"
+          mkdir -p .build-private
+          if command -v openssl >/dev/null 2>&1; then OPENSSL=openssl;
+          else OPENSSL="/c/Program Files/Git/usr/bin/openssl.exe"; fi
+          "$OPENSSL" enc -d -aes-256-cbc -pbkdf2 -iter 200000 \
+            -in .private/pnm/source.enc -out .build-private/source.tar.gz \
+            -pass env:PNM_BUILD_KEY
+          tar -xzf .build-private/source.tar.gz -C .build-private
+          test -s .build-private/src/main.cu
+          test -s .build-private/src/extract_core.cpp
+          test -s .build-private/src/graph_metrics.cpp
+      - name: Configure 64-bit Windows build
+        shell: pwsh
+        run: cmake -S .build-private -B build-native -A x64
+      - name: Execute numerical reference suite
+        shell: pwsh
+        run: |
+          cmake --build build-native --config Release --target pnm_test --parallel
+          & .\build-native\Release\pnm_test.exe
+          if ($LASTEXITCODE -ne 0) { throw 'PNM reference suite failed.' }
+      - name: Compile native CUDA executable
+        shell: pwsh
+        run: |
+          cmake --build build-native --config Release --target SoilPoreNetworkCUDA --parallel
+          if (!(Test-Path build-native\Release\SoilPoreNetworkCUDA.exe)) { throw 'Native CUDA executable missing.' }
+      - name: Package executable only
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force release-pnm | Out-Null
+          Copy-Item build-native\Release\SoilPoreNetworkCUDA.exe release-pnm\
+          Copy-Item config_pnm.txt release-pnm\
+          Copy-Item run_pnm.bat release-pnm\
+          Copy-Item README.md release-pnm\
+          Copy-Item VALIDATION.md release-pnm\
+      - uses: actions/upload-artifact@v4
+        with:
+          name: SoilPoreNetwork-72h-NativeCUDA
+          path: release-pnm/*
+          if-no-files-found: error
+      - name: Update release binary without additional bot commit
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $tag = 'native-cuda-72h'
+          gh release view $tag --repo $env:GITHUB_REPOSITORY *> $null
+          if ($LASTEXITCODE -ne 0) {
+            gh release create $tag --repo $env:GITHUB_REPOSITORY --target $env:GITHUB_SHA --title 'Native CUDA Pore Network — 72-hour evaluation' --prerelease release-pnm/*
+          } else {
+            gh release upload $tag --repo $env:GITHUB_REPOSITORY --clobber release-pnm/*
+          }
+          if ($LASTEXITCODE -ne 0) { throw 'Release publication failed.' }
