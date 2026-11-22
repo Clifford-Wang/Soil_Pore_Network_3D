@@ -12,6 +12,8 @@ pore_value=0
 
 # watershed, maximal_sphere, both
 extraction_method=both
+# Marker spacing is resolution-dependent; public 150^3 benchmark reports spacing=20.
+# The default below is retained for finer soil-pore structures; compare sensitivity.
 min_seed_spacing=4
 min_pore_radius_vox=1.0
 

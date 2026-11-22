@@ -39,8 +39,18 @@
 | Pure-advection breakthrough | RMSE (C/Cin) | 4.90 × 10⁻⁴ |
 | Pure-advection breakthrough | Maximum absolute error (C/Cin) | 7.23 × 10⁻⁴ |
 
-## 3. Verification scope
+## 3. Public CT benchmarks
+
+已使用两组公开三维数据开展真实几何验证：TU Hamburg 砂样三相 CT 的 **869,855 个孔隙体素**均被两种孔网提取算法完整保留；原始图像与两种孔网的连通分量数（**2**）以及 X/Y/Z 贯通状态完全一致。
+
+另以 Zenodo 提供的五组 **150³** 中心子域和独立 TRT-LBM 渗透率作为对照，完成 **14 个方向**的定量模型间对比。Watershed 方法的绝对相对误差中位数为 **23.9%**，最大球法为 **73.8%**，其中高孔隙率样本仍存在明显偏差。该结果不能表述为所有材料的绝对渗透率均已通过验证。
+
+![Independent LBM benchmark for real CT pore networks](poreconn_lbm_comparison.png)
+
+数据来源、样本参数、逐方向偏差与复核表见 **[公开 CT 数据验证](Public_Datasets.md)**。
+
+## 4. Verification scope
 
 上述算例验证了已知几何上的离散定义与网络方程求解，以及非贯通方向不产生虚假流量的边界判定。合成参考测试已经在 C++ 主机端通过；最新 Windows CUDA 构建记录见 [Actions](https://github.com/Clifford-Wang/Soil_Pore_Network_3D/actions)。
 
-本阶段尚未对同一真实土壤 CT 图像实施独立分区标注对比，也尚未通过实测渗透率、毛管压力—饱和度曲线及相对渗透率数据完成定量标定。真实 GPU 上的运行性能、72 小时到期行为和复杂喉道斜截面精度需要另行检验。以上数值结果为指定解析/合成基准的验证，不能直接外推为复杂土壤样品上的实验精度。
+真实砂样 CT 的几何与连通性已按公开标签完成核对；渗透率已与独立的 LBM 数值结果比较，但尚未满足跨全部样本的一致精度要求。与**实测**渗透率、毛管压力—饱和度曲线、相对渗透率及溶质突破曲线的直接比较仍需补充。真实 GPU 的运行性能、72 小时到期行为和复杂喉道斜截面精度需要另行检验。

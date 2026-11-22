@@ -31,7 +31,7 @@ Pore-network permeabilities and effective diffusivities depend on simplified cyl
 
 ## Numerical verification
 
-`VALIDATION.md` summarizes the numerical reference tests. The [independent validation page](https://github.com/Clifford-Wang/Soil_Pore_Network_3D/tree/main/Validation) presents analytical curves, pore-region partition images, reference parameters and measured discrepancies. It covers image partitioning, face-based connectivity, shape factors, Poiseuille flow, capillary drainage, effective diffusion and solute breakthrough. Experimental benchmark comparisons are not claimed without matched input data.
+`VALIDATION.md` summarizes the numerical reference tests. The [validation page](https://github.com/Clifford-Wang/Soil_Pore_Network_3D/tree/main/Validation) contains analytical checks, independent three-phase sand-CT topology comparisons, and a five-sample quantitative comparison against published TRT-LBM permeabilities using matched 150³ voxel inputs. Pore volume and graph connectivity are preserved; permeability agreement depends substantially on sample geometry and extraction settings, and does not establish accuracy for every material or constitute a laboratory-measurement validation.
 
 ## Runtime and licensing
 
