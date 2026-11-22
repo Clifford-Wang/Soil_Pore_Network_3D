@@ -31,7 +31,7 @@ Pore-network permeabilities and effective diffusivities depend on simplified cyl
 
 ## Numerical verification
 
-`VALIDATION.md` reports deterministic synthetic checks of image partitioning, pore-volume conservation, exact Euclidean distance values, simple Poiseuille network flow, drainage saturation monotonicity, relative-permeability limiting cases, solute breakthrough calculation, and XLSX compatibility. Experimental benchmark comparisons are not claimed without matched input data.
+`VALIDATION.md` summarizes the numerical reference tests. The [independent validation page](https://github.com/Clifford-Wang/Soil_Pore_Network_3D/tree/main/Validation) presents analytical curves, pore-region partition images, reference parameters and measured discrepancies. It covers image partitioning, face-based connectivity, shape factors, Poiseuille flow, capillary drainage, effective diffusion and solute breakthrough. Experimental benchmark comparisons are not claimed without matched input data.
 
 ## Runtime and licensing
 
