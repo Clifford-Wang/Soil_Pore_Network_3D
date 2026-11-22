@@ -2,12 +2,6 @@ name: Native CUDA Pore Network Release
 
 on:
   workflow_dispatch:
-  push:
-    branches: [main]
-    paths:
-      - '.github/workflows/build-pnm.yml'
-      - '.private/pnm/source.enc'
-      - 'config_pnm.txt'
 
 permissions:
   contents: write
@@ -70,16 +64,6 @@ jobs:
           name: SoilPoreNetwork-72h-NativeCUDA
           path: release-pnm/*
           if-no-files-found: error
-      - name: Update release binary without additional bot commit
-        shell: pwsh
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          $tag = 'native-cuda-72h'
-          gh release view $tag --repo $env:GITHUB_REPOSITORY *> $null
-          if ($LASTEXITCODE -ne 0) {
-            gh release create $tag --repo $env:GITHUB_REPOSITORY --target $env:GITHUB_SHA --title 'Native CUDA Pore Network — 72-hour evaluation' --prerelease release-pnm/*
-          } else {
-            gh release upload $tag --repo $env:GITHUB_REPOSITORY --clobber release-pnm/*
-          }
-          if ($LASTEXITCODE -ne 0) { throw 'Release publication failed.' }
+      # Release publication is paused until the encrypted CUDA source is
+      # reviewed and rebuilt without unsupported CT-scale predictive modules.
+      # The workflow still permits a manual build and CI artifact.

@@ -12,8 +12,7 @@ pore_value=0
 
 # watershed, maximal_sphere, both
 extraction_method=both
-# Marker spacing is resolution-dependent; public 150^3 benchmark reports spacing=20.
-# The default below is retained for finer soil-pore structures; compare sensitivity.
+# Marker spacing is resolution-dependent; evaluate sensitivity for each segmentation.
 min_seed_spacing=4
 min_pore_radius_vox=1.0
 
@@ -27,15 +26,16 @@ pressure_drop_Pa=100
 delta_rho_kg_m3=997
 gravity_m_s2=0
 
-# Capillary drainage and relative permeability
-run_drainage=true
-run_relative_permeability=true
+# CT-scale capillary drainage and relative permeability are not quantitatively validated.
+# Disabled by default; legacy executable may still contain these solvers.
+run_drainage=false
+run_relative_permeability=false
 pc_min_Pa=0
 pc_max_Pa=8000
 pc_step_Pa=100
 
-# Solute transport in the connected water-filled network
-run_transport=true
+# CT-scale solute transport is not independently validated; disabled by default.
+run_transport=false
 solute_diffusivity_m2_s=1e-9
 solute_reaction_1_s=0
 solute_pc_Pa=-1
