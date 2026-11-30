@@ -1,0 +1,33 @@
+name: Place existing verified PNM EXE in module release folder
+on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/install-pnm-release-once.yml'
+permissions:
+  contents: write
+jobs:
+  install:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: true
+      - name: Download existing full-feature EXE from this repository's Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          mkdir -p Pore_Network/release
+          gh release download native-cuda-72h --repo "$GITHUB_REPOSITORY" \
+            --pattern 'SoilPoreNetworkCUDA.exe' \
+            --dir Pore_Network/release --clobber
+          test -s Pore_Network/release/SoilPoreNetworkCUDA.exe
+          file Pore_Network/release/SoilPoreNetworkCUDA.exe
+      - name: Commit only existing binary to module directory
+        run: |
+          set -euo pipefail
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -f Pore_Network/release/SoilPoreNetworkCUDA.exe
+          if ! git diff --cached --quiet; then git commit -m "Place full-feature PNM EXE in release folder"; git push; fi
