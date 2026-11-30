@@ -1,0 +1,56 @@
+name: Compare PNM v2 with Raeini PNFLOW Bent200 reference
+on:
+  push:
+    branches: [validate-pnm-v2-public-data]
+    paths:
+      - 'validation_scripts/compare_pnm_raeini.py'
+      - 'validation_scripts/bench_compare_raeini.cpp'
+      - '.github/workflows/compare-pnm-raeini.yml'
+  workflow_dispatch:
+permissions: {contents: read}
+jobs:
+  reference-comparison:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+      - name: Decrypt private PNM v2 source and apply tested patch
+        shell: bash
+        env:
+          PNM_BUILD_KEY: ${{ secrets.PNM_BUILD_KEY }}
+        run: |
+          set -euo pipefail
+          mkdir -p .build-private
+          openssl enc -d -aes-256-cbc -pbkdf2 -iter 200000 \
+            -in .private/pnm/source.enc -out .build-private/src.tar.gz -pass env:PNM_BUILD_KEY
+          tar -xzf .build-private/src.tar.gz -C .build-private
+          rm .build-private/src.tar.gz
+          python3 - <<'PY'
+          from pathlib import Path
+          p=Path("private_patches/pnm_v2_geometry_piston.patch")
+          p.write_bytes(p.read_bytes().replace(bytes([13,10]),bytes([10])))
+          PY
+          git apply --directory=.build-private private_patches/pnm_v2_geometry_piston.patch
+      - name: Compile matched host PNM v2 and run unit tests
+        shell: bash
+        run: |
+          set -euo pipefail
+          cmake -S .build-private -B .build-private/build -DCMAKE_BUILD_TYPE=Release
+          cmake --build .build-private/build --target pnm_test -j 4
+          .build-private/build/pnm_test
+          mkdir -p bent200_comparison
+          c++ -std=c++17 -O2 -I .build-private/src validation_scripts/bench_compare_raeini.cpp \
+            .build-private/build/libpnm_model.a -o bent200_comparison/pnm_bench_compare
+      - name: Install workbook reader and run same-CT model comparison
+        timeout-minutes: 90
+        shell: bash
+        run: |
+          python3 -m pip install --quiet numpy openpyxl
+          python3 validation_scripts/compare_pnm_raeini.py
+      - name: Upload reference comparison JSON only
+        uses: actions/upload-artifact@v4
+        with:
+          name: pnm-v2-vs-raeini-bent200-numeric-comparison
+          path: bent200_comparison/pnm_v2_vs_raeini.json
+          retention-days: 30
+          if-no-files-found: error
