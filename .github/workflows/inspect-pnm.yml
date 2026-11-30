@@ -1,0 +1,55 @@
+name: Inspect private PNM source layout
+
+on:
+  push:
+    branches: [pnm-geometry-only-rebuild]
+    paths: ['.github/workflows/inspect-pnm.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  inspect:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Decrypt encrypted source within ephemeral private runner
+        shell: bash
+        env:
+          PNM_BUILD_KEY: ${{ secrets.PNM_BUILD_KEY }}
+        run: |
+          set -euo pipefail
+          test -n "${PNM_BUILD_KEY:-}"
+          mkdir -p .build-private
+          openssl enc -d -aes-256-cbc -pbkdf2 -iter 200000 -in .private/pnm/source.enc -out .build-private/source.tar.gz -pass env:PNM_BUILD_KEY
+          tar -xzf .build-private/source.tar.gz -C .build-private
+          test -s .build-private/src/main.cu
+      - name: Report restricted structure and entrypoint controls for geometry-only rebuild
+        shell: bash
+        run: |
+          python - <<'PY'
+          import pathlib,re
+          root=pathlib.Path('.build-private')
+          print("PRIVATE SOURCE TREE:")
+          for p in sorted(root.rglob("*")):
+              if p.is_file() and p.suffix in (".h",".hpp",".cpp",".cu",".txt"):
+                  print(str(p.relative_to(root)) + " " + str(p.stat().st_size) + " bytes")
+          main=root/"src"/"main.cu"
+          lines=main.read_text(encoding="utf-8",errors="replace").splitlines()
+          words=("run_drainage","run_relative_permeability","run_transport","run_flow",
+                 "int main(","argc","argv","parse_config","create_xlsx","write_xlsx",
+                 "config.","build_network","extract","watershed","maximal_sphere",
+                 "output","permeability","transport","drainage")
+          hits=[i for i,line in enumerate(lines) if any(w.lower() in line.lower() for w in words)]
+          kept=set()
+          for i in hits[:80]:
+              for j in range(max(0,i-1),min(len(lines),i+2)): kept.add(j)
+          print("ENTRYPOINT RELEVANT LINES (PRIVATE LOG ONLY):")
+          for j in sorted(kept):
+              if len(lines[j]) < 350: print(f"{j+1}: {lines[j]}")
+          print("CMAKE CONTENT:")
+          for p in sorted(root.glob("CMakeLists.txt")):
+              for j,line in enumerate(p.read_text(encoding="utf-8",errors="replace").splitlines()):
+                  if j<140: print(f"{j+1}: {line}")
+          PY
