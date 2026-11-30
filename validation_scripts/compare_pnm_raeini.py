@@ -74,6 +74,14 @@ for method in ("legacy","segmented"):
         drainage=table(wb[f"Pc_Kr_{alg}"])
         imbib=table(wb[f"Imbibition_PistonOnly_{alg}"])
         k=float(z["K_abs_m2"])
+        throats=table(wb[f"Throats_{alg}"])
+        la=np.array([float(r.get("pore_segment_a_m") or 0.0) for r in throats])
+        lb=np.array([float(r.get("pore_segment_b_m") or 0.0) for r in throats])
+        throat_length=np.array([float(r.get("effective_length_m") or 0.0) for r in throats])
+        print("[SEGMENT GEOMETRY]",method,alg,"throats",len(throats),
+              "positive_A",int(np.count_nonzero(la>0)),"positive_B",int(np.count_nonzero(lb>0)),
+              "max_A",float(la.max(initial=0)),"max_B",float(lb.max(initial=0)),
+              "max_throat_length",float(throat_length.max(initial=0)),flush=True)
         sor=1-float(imbib[-1]["water_saturation"])
         swirr=float(drainage[-1]["water_saturation"])
         item={
@@ -82,6 +90,10 @@ for method in ("legacy","segmented"):
           "n_pores":int(float(summary["pore_count"])),
           "n_throats":int(float(summary["throat_count"])),
           "K_m2":k,
+          "nonzero_pore_segment_a_count":int(np.count_nonzero(la>0)),
+          "nonzero_pore_segment_b_count":int(np.count_nonzero(lb>0)),
+          "max_pore_segment_a_m":float(la.max(initial=0)),
+          "max_pore_segment_b_m":float(lb.max(initial=0)),
           "K_ref_m2":ref["Permeability (m2)"]["value"],
           "K_ratio_to_pnflow":k/ref["Permeability (m2)"]["value"],
           "K_relative_error_pct":100*(k/ref["Permeability (m2)"]["value"]-1),
