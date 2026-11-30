@@ -28,6 +28,15 @@ gravity_m_s2=0
 
 # CT-scale capillary drainage and relative permeability are not quantitatively validated.
 # Disabled by default; legacy executable may still contain these solvers.
+# Experimental physics v2. Default OFF to preserve v1 results.
+# Three-part ideal-tube resistance: pore A + throat + pore B
+segmented_conduit=false
+# Reverse capillary piston-only water injection after primary drainage to pc_max.
+# Does NOT include corner films, snap-off, cooperative pore filling.
+run_imbibition=false
+enable_gas_trapping=true
+imbibition_contact_angle_deg=0
+
 run_drainage=false
 run_relative_permeability=false
 pc_min_Pa=0
