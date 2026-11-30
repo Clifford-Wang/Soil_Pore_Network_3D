@@ -37,8 +37,8 @@ jobs:
           from pathlib import Path
           p=Path('private_patches/pnm_v2_geometry_piston.patch')
           data=p.read_bytes()
-          print('PNM patch bytes',len(data),'CRLF',data.count(b'\\r\\n'),'LF',data.count(b'\\n'))
-          p.write_bytes(data.replace(b'\\r\\n',b'\\n'))
+          print('PNM patch bytes',len(data),'CRLF',data.count(bytes([13,10])),'LF',data.count(bytes([10])))
+          p.write_bytes(data.replace(bytes([13,10]),bytes([10])))
           PY
           git apply --check --directory=.build-private private_patches/pnm_v2_geometry_piston.patch
           git apply --directory=.build-private private_patches/pnm_v2_geometry_piston.patch
