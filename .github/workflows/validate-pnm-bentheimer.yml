@@ -1,0 +1,54 @@
+name: Validate PNM v2 on real Bentheimer microCT
+on:
+  push:
+    branches: [validate-pnm-v2-public-data]
+    paths:
+      - 'validation_scripts/bentheimer_real_ct.py'
+      - 'validation_scripts/bench_real_ct.cpp'
+      - '.github/workflows/validate-pnm-bentheimer.yml'
+  workflow_dispatch:
+permissions: {contents: read}
+jobs:
+  compare:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - name: Decrypt PNM model privately and apply v2 patch
+        shell: bash
+        env:
+          PNM_BUILD_KEY: ${{ secrets.PNM_BUILD_KEY }}
+        run: |
+          set -euo pipefail
+          mkdir -p .build-private
+          openssl enc -d -aes-256-cbc -pbkdf2 -iter 200000 -in .private/pnm/source.enc -out .build-private/src.tar.gz -pass env:PNM_BUILD_KEY
+          tar -xzf .build-private/src.tar.gz -C .build-private
+          rm .build-private/src.tar.gz
+          python3 - <<'PY'
+          from pathlib import Path
+          p=Path('private_patches/pnm_v2_geometry_piston.patch')
+          p.write_bytes(p.read_bytes().replace(bytes([13,10]),bytes([10])))
+          PY
+          git apply --directory=.build-private private_patches/pnm_v2_geometry_piston.patch
+      - name: Build the exact host PNM v2 model with source patched identically to EXE
+        shell: bash
+        run: |
+          set -euo pipefail
+          cmake -S .build-private -B .build-private/build -DCMAKE_BUILD_TYPE=Release
+          cmake --build .build-private/build -j 4 --target pnm_test
+          .build-private/build/pnm_test
+          mkdir -p benchmark_bentheimer
+          c++ -std=c++17 -O2 -I .build-private/src validation_scripts/bench_real_ct.cpp \
+            .build-private/build/libpnm_model.a -o benchmark_bentheimer/pnm_bench
+      - name: Install minimal post-processing dependencies
+        run: python3 -m pip install --quiet numpy scipy openpyxl
+      - name: Run genuine CT extraction, drainage, and piston imbibition; verify independent voxel reference
+        timeout-minutes: 55
+        run: python3 validation_scripts/bentheimer_real_ct.py
+      - name: Upload numerical validation report, not source or raw CT
+        uses: actions/upload-artifact@v4
+        with:
+          name: pnm-v2-Bentheimer-real-CT-results
+          path: bentheimer_real_ct_validation.json
+          retention-days: 30
+          if-no-files-found: error
