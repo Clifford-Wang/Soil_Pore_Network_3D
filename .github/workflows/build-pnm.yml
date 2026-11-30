@@ -55,8 +55,8 @@ jobs:
         run: |
           New-Item -ItemType Directory -Force release-pnm | Out-Null
           Copy-Item build-native\Release\SoilPoreNetworkCUDA.exe release-pnm\
-          Copy-Item config_pnm.txt release-pnm\
-          Copy-Item run_pnm.bat release-pnm\
+          Copy-Item Pore_Network/release/config_pnm.txt release-pnm\
+          Copy-Item Pore_Network/release/run_pnm.bat release-pnm\
           Copy-Item README.md release-pnm\
           Copy-Item VALIDATION.md release-pnm\
       - uses: actions/upload-artifact@v4
