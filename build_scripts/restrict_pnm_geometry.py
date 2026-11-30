@@ -76,8 +76,7 @@ replacement='''   Rows a_rows;
 
 '''
 text=text[:a]+replacement+text[b:]
-text,n=re.subn(r'   if\(permeability\[2\]>0\)\{add\("permeability_anisotropy_Kx_over_Kz".*?\n     add\("permeability_anisotropy_Ky_over_Kz".*?\}\n','',text,flags=re.S)
-assert n==1
+text="\n".join(line for line in text.split("\n") if "permeability_anisotropy_" not in line)
 graph.write_text(text,encoding="utf-8")
 # Create a native C++ executable. No CUDA, hydrodynamic, drainage or solute kernels.
 entry=src/"main_geometry.cpp"
