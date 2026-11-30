@@ -4,6 +4,12 @@
 
 面向三维 X-ray micro-CT 分割图像的 Windows 原生孔隙网络模型。提供孔隙网络提取、几何与拓扑表征、单相绝对渗透率、毛管排水、两相相对渗透率、网络扩散及溶质运移。公开发行文件为 EXE、配置及使用说明；不公开 C++/CUDA 求解源码。
 
+## 最新：PNM v2（试验版，72 小时）
+
+**[下载 SoilPoreNetworkCUDA_v2.exe](Pore_Network/release/SoilPoreNetworkCUDA_v2.exe)** · [v2 发布页](https://github.com/Clifford-Wang/Soil_Pore_Network_3D/releases/tag/pnm-v2-experimental-72h) · [v2 配置](Pore_Network/release/config_pnm_v2.txt) · [说明与验证范围](Pore_Network/PNM_V2.md)
+
+新增分段孔喉串联阻力、喉道收缩比、第二种形状因子，以及**活塞式近似反向渗吸**。保留原有流动、排水、相对渗透率与溶质运移功能。角隅液膜、snap-off、协同孔体充填仍未实现，v2 不构成完整 pnflow 物理模型。
+
 ## 完整功能版（CUDA，推荐需要渗透率与输运计算的用户）
 
 **[下载 SoilPoreNetworkCUDA.exe](Pore_Network/release/SoilPoreNetworkCUDA.exe)**（或 [GitHub Release](https://github.com/Clifford-Wang/Soil_Pore_Network_3D/releases/tag/native-cuda-72h)）
