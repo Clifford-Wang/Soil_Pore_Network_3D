@@ -59,7 +59,22 @@ def start():
     if "--license-check" in sys.argv:
         return
     import taichi as ti
-    import main_thaw as main
+    # Taichi requires retrievable Python source for JIT compilation.
+    # Embed modules as EXE data and load from the private runtime extraction folder.
+    if getattr(sys, "frozen", False):
+        import importlib.util
+        code_dir = Path(sys._MEIPASS) / "private_src"
+        for module_name in ("MRT", "Thermal", "main_thaw"):
+            source = code_dir / (module_name + ".py")
+            if not source.is_file():
+                raise RuntimeError("Embedded Taichi kernel source is missing")
+            spec = importlib.util.spec_from_file_location(module_name, source)
+            mod = importlib.util.module_from_spec(spec)
+            sys.modules[module_name] = mod
+            spec.loader.exec_module(mod)
+        main = sys.modules["main_thaw"]
+    else:
+        import main_thaw as main
     base = Path(sys.executable).resolve().parent if getattr(sys, "frozen", False) else Path(__file__).resolve().parent
     config_file = base / "config_fvm.ini"
     if len(sys.argv) >= 3 and sys.argv[1] == "--config":
