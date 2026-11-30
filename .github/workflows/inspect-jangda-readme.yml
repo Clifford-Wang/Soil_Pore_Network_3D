@@ -14,7 +14,12 @@ jobs:
         run: |
           set -euo pipefail
           curl -fLsS --retry 3 'https://zenodo.org/records/10500728/files/00_Readme.pdf?download=1' -o /tmp/zenodo_readme.pdf
-          pdftotext -layout /tmp/zenodo_readme.pdf /tmp/zenodo_readme.txt
+          python3 -m pip install --quiet pymupdf
+          python3 - <<'PY'
+          import fitz
+          doc=fitz.open('/tmp/zenodo_readme.pdf')
+          open('/tmp/zenodo_readme.txt','w').write('\n'.join(page.get_text(sort=True) for page in doc))
+          PY
           echo '----- JANGDA README TEXT -----'
           sed -n '1,240p' /tmp/zenodo_readme.txt
           echo '----- END README -----'
