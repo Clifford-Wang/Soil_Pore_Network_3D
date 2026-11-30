@@ -22,10 +22,11 @@ jobs:
           test -s .build-private/src/pipeline.cpp
           test -s .build-private/src/pnm_core.hpp
           rm .build-private/source.tar.gz
+          mv .build-private staged-src
       - name: One-day private development artifact, never a public release
         uses: actions/upload-artifact@v4
         with:
           name: internal-pnm-source-development
-          path: .build-private/
+          path: staged-src/
           retention-days: 1
           if-no-files-found: error
