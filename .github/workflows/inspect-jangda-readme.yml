@@ -1,0 +1,20 @@
+name: Inspect Jangda pore occupancy metadata
+on:
+  push:
+    branches: [validate-pnm-v2-public-data]
+    paths: ['.github/workflows/inspect-jangda-readme.yml']
+permissions: {contents: read}
+jobs:
+  read:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Retrieve and extract source dataset documentation
+        shell: bash
+        run: |
+          set -euo pipefail
+          curl -fLsS --retry 3 'https://zenodo.org/records/10500728/files/00_Readme.pdf?download=1' -o /tmp/zenodo_readme.pdf
+          pdftotext -layout /tmp/zenodo_readme.pdf /tmp/zenodo_readme.txt
+          echo '----- JANGDA README TEXT -----'
+          sed -n '1,240p' /tmp/zenodo_readme.txt
+          echo '----- END README -----'
