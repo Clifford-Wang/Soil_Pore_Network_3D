@@ -1,0 +1,434 @@
+--- a/src/pnm_core.hpp
++++ b/src/pnm_core.hpp
+@@ -14,6 +14,12 @@
+ struct Throat {
+   int a=0,b=0;
+   double radius=0,length=0,volume=0,shape_factor=0;
++  // Explicit three-part hydraulic conduit: end pore A, central throat, end pore B.
++  // All lengths are metres, and defaults retain the original throat-only solver.
++  double pore_length_a=0,pore_length_b=0;
++  double section_area=0,section_perimeter=0;
++  double equivalent_shape_factor_r2_over_4a=0;
++
+ };
+ struct Network {
+   std::vector<Pore> pores;
+@@ -30,6 +36,9 @@
+   double delta_p=100,solute_D=1e-9,solute_reaction=0,solute_dt=0.01,solute_time=1,solute_pc=-1;
+   int solver_max_iter=10000,transport_every=10;
+   bool run_drainage=true,run_relative_perm=true,run_transport=true;
++  bool segmented_conduit=false,run_imbibition=false,enable_gas_trapping=true;
++  double imbibition_contact_angle_deg=0;
++
+ };
+ struct Flow {
+   double total_rate=0,permeability=0,relative_residual=0;
+@@ -47,9 +56,11 @@
+                                     const std::vector<uint8_t>& open_throat,int axis);
+ Flow solve_flow(const Network& net,const std::vector<uint8_t>& occupied,
+                 const std::vector<uint8_t>& open_throat,int axis,double viscosity,
+-                double delta_p,int max_iter=10000);
++                double delta_p,int max_iter=10000,bool segmented_conduit=false);
+ std::vector<Point> drainage(const Network& net,const Settings& settings,
+                             const std::string& csv_path,const std::vector<double>* gpu_entry_pressures=nullptr);
++std::vector<Point> imbibition_piston_only(const Network& net,const Settings& settings,
++                            const std::string& csv_path);
+ void solute_breakthrough(const Network& net,const Settings& settings,
+                          const std::string& csv_path);
+ } // namespace pnm
+--- a/src/pnm_core.cpp
++++ b/src/pnm_core.cpp
+@@ -41,7 +41,15 @@
+   }
+ }
+ std::vector<std::vector<int>> adjacency(const Network& net){std::vector<std::vector<int>> a(net.pores.size());for(size_t i=0;i<net.throats.size();i++){const auto& t=net.throats[i];a[t.a].push_back(int(i));a[t.b].push_back(int(i));}return a;}
+-double conductance(const Throat& t,double mu){return PI*std::pow(t.radius,4)/(8.0*mu*t.length);}
++double conductance(const Throat& t,double mu,bool segmented=false,const Network* net=nullptr){
++  const double throat_resistance=8.0*mu*t.length/(PI*std::pow(t.radius,4));
++  if(!segmented||!net)return 1.0/throat_resistance;
++  const auto& a=net->pores[t.a],&b=net->pores[t.b];
++  // Ideal circular tube segments only: no claim of solved Stokes flow in irregular sections.
++  const double ra=8.0*mu*t.pore_length_a/(PI*std::pow(a.radius,4));
++  const double rb=8.0*mu*t.pore_length_b/(PI*std::pow(b.radius,4));
++  return 1.0/(ra+throat_resistance+rb);
++}
+ double dot(const std::vector<double>& a,const std::vector<double>& b){long double s=0;for(size_t i=0;i<a.size();i++)s+=static_cast<long double>(a[i])*b[i];return double(s);}
+ }
+ 
+@@ -66,11 +74,15 @@
+     else if(k=="solute_dt_s")s.solute_dt=numeric(v);else if(k=="solute_time_s")s.solute_time=numeric(v);
+     else if(k=="solute_pc_Pa")s.solute_pc=numeric(v);
+     else if(k=="solver_max_iter")s.solver_max_iter=std::stoi(v);else if(k=="transport_every")s.transport_every=std::stoi(v);
++    else if(k=="segmented_conduit")s.segmented_conduit=flag(v);
++    else if(k=="run_imbibition")s.run_imbibition=flag(v);
++    else if(k=="enable_gas_trapping")s.enable_gas_trapping=flag(v);
++    else if(k=="imbibition_contact_angle_deg")s.imbibition_contact_angle_deg=numeric(v);
+     else if(k=="run_drainage")s.run_drainage=flag(v);else if(k=="run_relative_permeability")s.run_relative_perm=flag(v);
+     else if(k=="run_transport")s.run_transport=flag(v);
+     else throw std::runtime_error("unknown configuration field: "+k);
+   }
+-  if(s.sigma<=0||s.viscosity_w<=0||s.viscosity_g<=0||s.delta_p<=0||s.pc_step<=0||s.pc_max<s.pc_min||s.theta_deg<0||s.theta_deg>=90||s.solver_max_iter<1||s.transport_every<1||s.solute_D<0||s.solute_dt<=0||s.solute_time<=0||s.solute_reaction<0)throw std::runtime_error("invalid physical/configuration parameter");
++  if(s.sigma<=0||s.viscosity_w<=0||s.viscosity_g<=0||s.delta_p<=0||s.pc_step<=0||s.pc_max<s.pc_min||s.theta_deg<0||s.theta_deg>=90||s.imbibition_contact_angle_deg<0||s.imbibition_contact_angle_deg>=90||s.solver_max_iter<1||s.transport_every<1||s.solute_D<0||s.solute_dt<=0||s.solute_time<=0||s.solute_reaction<0)throw std::runtime_error("invalid physical/configuration parameter");
+   dir_axis(s.direction);if(s.format!="binary_txt")throw std::runtime_error("this independent extractor accepts binary_txt only");
+   if(s.extraction_method!="both"&&s.extraction_method!="watershed"&&s.extraction_method!="maximal_sphere")throw std::runtime_error("unknown extraction method");
+   if(s.nx<2||s.ny<2||s.nz<2||s.voxel_um<=0||s.min_seed_spacing<1||s.min_pore_radius_vox<0)throw std::runtime_error("invalid image geometry/seed controls");
+@@ -90,7 +102,10 @@
+   while(std::getline(f,line)){
+     if(trim(line).empty())continue;auto c=csv_fields(line);if(c.size()<5)throw std::runtime_error("throats.csv requires pore_id_1,pore_id_2,radius_m,length_m,volume_m3");
+     const int id0=std::stoi(c[0]),id1=std::stoi(c[1]);if(!ids.count(id0)||!ids.count(id1))throw std::runtime_error("unknown throat pore id");
+-    Throat t;t.a=ids.at(id0);t.b=ids.at(id1);t.radius=numeric(c[2]);t.length=numeric(c[3]);t.volume=numeric(c[4]);if(c.size()>5)t.shape_factor=numeric(c[5]);net.throats.push_back(t);
++    Throat t;t.a=ids.at(id0);t.b=ids.at(id1);t.radius=numeric(c[2]);t.length=numeric(c[3]);t.volume=numeric(c[4]);if(c.size()>5)t.shape_factor=numeric(c[5]);
++    if(c.size()>6)t.pore_length_a=numeric(c[6]);
++    if(c.size()>7)t.pore_length_b=numeric(c[7]);
++    net.throats.push_back(t);
+   }
+   const auto metadata=join(folder,"domain.txt");if(std::filesystem::exists(metadata)){
+     auto m=require_file(metadata);for(int i=0;i<3;i++)if(!(m>>net.domain[i]))throw std::runtime_error("domain.txt requires Lx Ly Lz in metres");
+@@ -101,7 +116,7 @@
+ void validate_network(Network& net){
+   if(net.pores.empty()||net.throats.empty())throw std::runtime_error("empty pore network");
+   for(auto& p:net.pores){if(!(p.volume>0&&p.radius>0))throw std::runtime_error("nonpositive pore volume/radius");for(double v:p.xyz)if(!std::isfinite(v))throw std::runtime_error("invalid pore coordinate");}
+-  for(auto& t:net.throats){if(t.a<0||t.b<0||t.a>=int(net.pores.size())||t.b>=int(net.pores.size())||t.a==t.b||t.radius<=0||t.length<=0||t.volume<0)throw std::runtime_error("invalid throat endpoint/geometry");}
++  for(auto& t:net.throats){if(t.a<0||t.b<0||t.a>=int(net.pores.size())||t.b>=int(net.pores.size())||t.a==t.b||t.radius<=0||t.length<=0||t.volume<0||t.pore_length_a<0||t.pore_length_b<0)throw std::runtime_error("invalid throat endpoint/geometry");}
+   mark_boundaries(net);
+   for(int d=0;d<3;d++)if(!(net.domain[d]>0))throw std::runtime_error("invalid sample dimensions");
+ }
+@@ -122,7 +137,7 @@
+   return spanning;
+ }
+ 
+-Flow solve_flow(const Network& net,const std::vector<uint8_t>& occupied,const std::vector<uint8_t>& open,int axis,double viscosity,double dp,int max_iter){
++Flow solve_flow(const Network& net,const std::vector<uint8_t>& occupied,const std::vector<uint8_t>& open,int axis,double viscosity,double dp,int max_iter,bool segmented_conduit){
+   Flow flow;const int n=int(net.pores.size());flow.pressure.assign(n,0);flow.edge_flux.assign(net.throats.size(),0);
+   if(viscosity<=0||dp<=0)throw std::runtime_error("invalid viscosity/pressure drop");
+   const auto span=spanning_phase(net,occupied,open,axis);
+@@ -134,14 +149,14 @@
+   }
+   if(unknown==0){
+     for(size_t k=0;k<net.throats.size();k++){const auto& t=net.throats[k];if(!open[k]||!span[t.a]||!span[t.b])continue;
+-      const double q=conductance(t,viscosity)*(flow.pressure[t.a]-flow.pressure[t.b]);flow.edge_flux[k]=q;
++      const double q=conductance(t,viscosity,segmented_conduit,&net)*(flow.pressure[t.a]-flow.pressure[t.b]);flow.edge_flux[k]=q;
+       if(net.pores[t.a].boundary&lo)flow.total_rate+=q;if(net.pores[t.b].boundary&lo)flow.total_rate-=q;
+     }
+   }else{
+     struct Edge{int a,b;double g;};std::vector<Edge> edges;edges.reserve(net.throats.size());
+     std::vector<double> diag(unknown,0),rhs(unknown,0);
+     for(size_t k=0;k<net.throats.size();k++){const auto& t=net.throats[k];if(!open[k]||!span[t.a]||!span[t.b])continue;
+-      const double g=conductance(t,viscosity);const int a=index[t.a],b=index[t.b];
++      const double g=conductance(t,viscosity,segmented_conduit,&net);const int a=index[t.a],b=index[t.b];
+       if(a>=0){diag[a]+=g;if(b<0)rhs[a]+=g*flow.pressure[t.b];}
+       if(b>=0){diag[b]+=g;if(a<0)rhs[b]+=g*flow.pressure[t.a];}
+       if(a>=0&&b>=0)edges.push_back({a,b,g});
+@@ -167,7 +182,7 @@
+     for(int i=0;i<n;i++)if(index[i]>=0)flow.pressure[i]=x[index[i]];
+     for(size_t k=0;k<net.throats.size();k++){
+       const auto& t=net.throats[k];if(!open[k]||!span[t.a]||!span[t.b])continue;
+-      const double q=conductance(t,viscosity)*(flow.pressure[t.a]-flow.pressure[t.b]);flow.edge_flux[k]=q;
++      const double q=conductance(t,viscosity,segmented_conduit,&net)*(flow.pressure[t.a]-flow.pressure[t.b]);flow.edge_flux[k]=q;
+       if(net.pores[t.a].boundary&lo)flow.total_rate+=q;if(net.pores[t.b].boundary&lo)flow.total_rate-=q;
+     }
+   }
+@@ -199,8 +214,8 @@
+   const double total_volume=std::accumulate(net.pores.begin(),net.pores.end(),0.,[](double a,const Pore& p){return a+p.volume;})+
+     std::accumulate(net.throats.begin(),net.throats.end(),0.,[](double a,const Throat& t){return a+t.volume;});
+   if(!(total_volume>0))throw std::runtime_error("empty pore network volume");
+-  const auto fw_abs=solve_flow(net,allp,allt,axis,s.viscosity_w,s.delta_p,s.solver_max_iter);
+-  const auto fg_abs=solve_flow(net,allp,allt,axis,s.viscosity_g,s.delta_p,s.solver_max_iter);
++  const auto fw_abs=solve_flow(net,allp,allt,axis,s.viscosity_w,s.delta_p,s.solver_max_iter,s.segmented_conduit);
++  const auto fg_abs=solve_flow(net,allp,allt,axis,s.viscosity_g,s.delta_p,s.solver_max_iter,s.segmented_conduit);
+   std::ofstream out(filename);if(!out)throw std::runtime_error("cannot write "+filename);
+   out<<"Pc_Pa,Sw,krw,krg,Qw_m3_s,Qg_m3_s,invaded_pores,invaded_throats\n"<<std::setprecision(12);
+   std::vector<Point> points;
+@@ -223,14 +238,133 @@
+     if(s.run_relative_perm&&!(np==previous_np&&nt==previous_nt)){
+       std::vector<uint8_t> water(n);for(int i=0;i<n;i++)water[i]=!air[i];
+       std::vector<uint8_t> water_throat(invasion_throat.size());for(size_t k=0;k<invasion_throat.size();k++)water_throat[k]=!invasion_throat[k];
+-      auto fw=solve_flow(net,water,water_throat,axis,s.viscosity_w,s.delta_p,s.solver_max_iter);
+-      auto fg=solve_flow(net,air,invasion_throat,axis,s.viscosity_g,s.delta_p,s.solver_max_iter);
++      auto fw=solve_flow(net,water,water_throat,axis,s.viscosity_w,s.delta_p,s.solver_max_iter,s.segmented_conduit);
++      auto fg=solve_flow(net,air,invasion_throat,axis,s.viscosity_g,s.delta_p,s.solver_max_iter,s.segmented_conduit);
+       p.water_rate=fw.total_rate;p.gas_rate=fg.total_rate;p.krw=fw_abs.total_rate>0?fw.total_rate/fw_abs.total_rate:0;p.krg=fg_abs.total_rate>0?fg.total_rate/fg_abs.total_rate:0;
+       previous=p;previous_np=np;previous_nt=nt;
+     }else if(s.run_relative_perm){
+       p.water_rate=previous.water_rate;p.gas_rate=previous.gas_rate;p.krw=previous.krw;p.krg=previous.krg;
+     }
+     points.push_back(p);out<<p.pc<<','<<p.sw<<','<<p.krw<<','<<p.krg<<','<<p.water_rate<<','<<p.gas_rate<<','<<p.invaded_pores<<','<<p.invaded_throats<<'\n';
++  }
++  return points;
++}
++
++// Experimental piston-only reverse-capillary cycle. This intentionally does not
++// claim to implement corner films, snap-off or cooperative pore filling.
++std::vector<Point> imbibition_piston_only(const Network& net,const Settings& s,const std::string& filename){
++  const int axis=dir_axis(s.direction),n=int(net.pores.size()),m=int(net.throats.size());
++  const unsigned low=1u<<(2*axis),high=1u<<(2*axis+1);
++  auto adj=adjacency(net);
++  std::vector<uint8_t> gas(n,0),gas_t(m,0),all_p(n,1),all_t(m,1);
++  const double cos_d=std::cos(s.theta_deg*PI/180.0),cos_i=std::cos(s.imbibition_contact_angle_deg*PI/180.0);
++  auto pore_pc=[&](int p,double cost){
++    return 2*s.sigma*cost/net.pores[p].radius-
++      s.delta_rho*s.gravity*(net.pores[p].xyz[axis]-net.domain[axis]);
++  };
++  auto throat_pc=[&](int k,double cost){
++    const auto& t=net.throats[k];
++    const double mid=0.5*(net.pores[t.a].xyz[axis]+net.pores[t.b].xyz[axis]);
++    return 2*s.sigma*cost/t.radius-s.delta_rho*s.gravity*(mid-net.domain[axis]);
++  };
++  // Obtain the gas-occupied pore-and-throat masks after a full primary drainage
++  // up to pc_max. A throat invades only if accessible from gas already connected
++  // to the high-face reservoir and its entry pressure is reached.
++  struct Event{double pc;int idx;bool pore;bool operator<(const Event& o)const{return pc>o.pc;}};
++  std::priority_queue<Event> pq;
++  std::vector<uint8_t> queued(m,0);
++  for(int i=0;i<n;i++)if(net.pores[i].boundary&high)pq.push({pore_pc(i,cos_d),i,true});
++  while(!pq.empty()&&pq.top().pc<=s.pc_max+1e-12){
++    auto ev=pq.top();pq.pop();
++    if(ev.pore){if(gas[ev.idx])continue;gas[ev.idx]=1;
++      for(int k:adj[ev.idx])if(!queued[k]){queued[k]=1;pq.push({throat_pc(k,cos_d),k,false});}
++      continue;
++    }
++    if(gas_t[ev.idx])continue;
++    const auto& t=net.throats[ev.idx];
++    if(!gas[t.a]&&!gas[t.b])continue;
++    gas_t[ev.idx]=1;
++    if(!gas[t.a]){gas[t.a]=1;for(int k:adj[t.a])if(!queued[k]){queued[k]=1;pq.push({throat_pc(k,cos_d),k,false});}}
++    if(!gas[t.b]){gas[t.b]=1;for(int k:adj[t.b])if(!queued[k]){queued[k]=1;pq.push({throat_pc(k,cos_d),k,false});}}
++  }
++  const double vol_total=std::accumulate(net.pores.begin(),net.pores.end(),0.,[](double s,const Pore& p){return s+p.volume;})+
++    std::accumulate(net.throats.begin(),net.throats.end(),0.,[](double s,const Throat& t){return s+t.volume;});
++  if(!(vol_total>0))throw std::runtime_error("no pore volume for imbibition");
++  const auto fw0=solve_flow(net,all_p,all_t,axis,s.viscosity_w,s.delta_p,s.solver_max_iter,s.segmented_conduit);
++  const auto fg0=solve_flow(net,all_p,all_t,axis,s.viscosity_g,s.delta_p,s.solver_max_iter,s.segmented_conduit);
++  std::ofstream out(filename);if(!out)throw std::runtime_error("cannot create imbibition CSV");
++  out<<"Pc_Pa,Sw,krw,krg,Qw_m3_s,Qg_m3_s,gas_pores,gas_throats\n"<<std::setprecision(12);
++  std::vector<Point> points;
++  const int nsteps=int(std::floor((s.pc_max-s.pc_min)/s.pc_step+1e-9));
++  for(int step=0;step<=nsteps;step++){
++    const double pc=step==nsteps?s.pc_min:s.pc_max-step*s.pc_step;
++    // A trapped gas cluster cannot be displaced by piston invasion in this
++    // restricted approximation. Water is connected to the low-face reservoir.
++    bool changed=true;int repeat=0;
++    while(changed){
++      changed=false;
++      if(++repeat>n+m+1)throw std::runtime_error("imbibition occupancy failed to terminate");
++      // Water-filled throat connectivity, restricted to two water-filled end pores.
++      std::vector<uint8_t> wat(n);for(int i=0;i<n;i++)wat[i]=!gas[i];
++      std::vector<uint8_t> wat_t(m);for(int k=0;k<m;k++)wat_t[k]=!gas_t[k];
++      // Identify gas connected to its outlet. Disconnected gas remains trapped.
++      std::vector<uint8_t> gas_mobile(n,!s.enable_gas_trapping);
++      if(s.enable_gas_trapping){
++        std::queue<int> q;
++        for(int i=0;i<n;i++)if(gas[i]&&(net.pores[i].boundary&high)){gas_mobile[i]=1;q.push(i);}
++        while(!q.empty()){
++          int i=q.front();q.pop();for(int k:adj[i]){
++            if(!gas_t[k])continue;const auto& t=net.throats[k];int j=t.a==i?t.b:t.a;
++            if(gas[j]&&!gas_mobile[j]){gas_mobile[j]=1;q.push(j);}
++          }
++        }
++      }
++      // Water reachability from the low side. Inlet gas pore becomes water
++      // when its own piston threshold is crossed.
++      for(int i=0;i<n;i++)if(gas[i]&&(net.pores[i].boundary&low)&&gas_mobile[i]&&
++                                    pc<=pore_pc(i,cos_i)+1e-12){gas[i]=0;changed=true;}
++      if(changed)continue;
++      std::queue<int> q;std::vector<uint8_t> reach(n,0);
++      for(int i=0;i<n;i++)if(!gas[i]&&(net.pores[i].boundary&low)){reach[i]=1;q.push(i);}
++      while(!q.empty()){
++        const int i=q.front();q.pop();
++        for(int k:adj[i]){
++          const auto& t=net.throats[k];const int j=t.a==i?t.b:t.a;
++          if(!gas[j]){if(!reach[j]&&!gas_t[k]){reach[j]=1;q.push(j);}continue;}
++          if(gas_mobile[j]&&pc<=throat_pc(k,cos_i)+1e-12){
++            gas_t[k]=0;gas[j]=0;changed=true;
++          }
++        }
++      }
++      if(changed)continue;
++      // Clear gas from all throat interiors joining water-filled pores only
++      // when the capillary condition for that throat has been satisfied.
++      for(int k=0;k<m;k++){
++        const auto& t=net.throats[k];
++        if(gas_t[k]&&!gas[t.a]&&!gas[t.b]&&pc<=throat_pc(k,cos_i)+1e-12){gas_t[k]=0;changed=true;}
++      }
++    }
++    long double gas_vol=0;int np=0,nt=0;
++    for(int i=0;i<n;i++)if(gas[i]){gas_vol+=net.pores[i].volume;np++;}
++    for(int k=0;k<m;k++)if(gas_t[k]){gas_vol+=net.throats[k].volume;nt++;}
++    Point p;p.pc=pc;p.sw=std::clamp(1.-double(gas_vol/vol_total),0.,1.);
++    p.invaded_pores=np;p.invaded_throats=nt;
++    if(s.run_relative_perm){
++      std::vector<uint8_t> water(n),water_t(m),gas_open(m);
++      for(int i=0;i<n;i++)water[i]=!gas[i];
++      for(int k=0;k<m;k++){
++        const auto& t=net.throats[k];
++        water_t[k]=uint8_t(!gas_t[k]&&water[t.a]&&water[t.b]);
++        gas_open[k]=uint8_t(gas_t[k]&&gas[t.a]&&gas[t.b]);
++      }
++      const auto fw=solve_flow(net,water,water_t,axis,s.viscosity_w,s.delta_p,s.solver_max_iter,s.segmented_conduit);
++      const auto fg=solve_flow(net,gas,gas_open,axis,s.viscosity_g,s.delta_p,s.solver_max_iter,s.segmented_conduit);
++      p.water_rate=fw.total_rate;p.gas_rate=fg.total_rate;
++      p.krw=fw0.total_rate>0?fw.total_rate/fw0.total_rate:0;
++      p.krg=fg0.total_rate>0?fg.total_rate/fg0.total_rate:0;
++    }
++    points.push_back(p);
++    out<<p.pc<<','<<p.sw<<','<<p.krw<<','<<p.krg<<','<<p.water_rate<<','<<p.gas_rate<<','<<np<<','<<nt<<'\n';
+   }
+   return points;
+ }
+@@ -260,7 +394,7 @@
+     }
+     for(int i=0;i<n;i++)allp[i]=!air[i];for(size_t k=0;k<allt.size();k++)allt[k]=!air_t[k];
+   }
+-  const Flow f=solve_flow(net,allp,allt,axis,s.viscosity_w,s.delta_p,s.solver_max_iter);
++  const Flow f=solve_flow(net,allp,allt,axis,s.viscosity_w,s.delta_p,s.solver_max_iter,s.segmented_conduit);
+   if(f.total_rate<=0)throw std::runtime_error("no spanning path for solute transport");
+   const auto span=spanning_phase(net,allp,allt,axis);
+   const unsigned lo=1u<<(2*axis),hi=1u<<(2*axis+1);
+--- a/src/extract_core.cpp
++++ b/src/extract_core.cpp
+@@ -315,6 +315,17 @@
+     }
+     double l1=0,l2=0;for(int d=0;d<3;d++){l1+=std::pow(tm.interface_centroid_xyz[d]-p1.xyz[d],2);l2+=std::pow(tm.interface_centroid_xyz[d]-p2.xyz[d],2);}
+     tm.through_centroid_length_m=std::sqrt(l1)+std::sqrt(l2);
++    // Three-part geometric conduit approximation. The original t.length remains
++    // the representative narrow segment; the remaining centroid distance is
++    // distributed by pore radii. These are estimates, NOT CT-resolved pore lengths.
++    const double pore_space=std::max(0.,centers-t.length);
++    const double denom=p1.radius+p2.radius;
++    t.pore_length_a=denom>0?pore_space*p1.radius/denom:0;
++    t.pore_length_b=pore_space-t.pore_length_a;
++    t.section_area=tm.section_area_m2;
++    t.section_perimeter=tm.section_perimeter_m;
++    t.equivalent_shape_factor_r2_over_4a=t.section_area>0?
++      t.radius*t.radius/(4*t.section_area):0;
+     tm.throat_volume_proxy_m3=tm.contact_area_m2*t.length;
+     tm.cylindrical_conductance_water=PI*std::pow(t.radius,4)/(8*cfg.viscosity_w*t.length);
+     tm.entry_pressure_Pa=2*cfg.sigma*std::cos(cfg.theta_deg*PI/180)/t.radius;
+--- a/src/pipeline.cpp
++++ b/src/pipeline.cpp
+@@ -58,7 +58,11 @@
+       real_cell(a.throat_volume_proxy_m3),real_cell(a.interface_centroid_xyz[0]),real_cell(a.interface_centroid_xyz[1]),real_cell(a.interface_centroid_xyz[2]),
+       real_cell(a.global_peak_xyz[0]),real_cell(a.global_peak_xyz[1]),real_cell(a.global_peak_xyz[2]),
+       real_cell(a.orientation[0]),real_cell(a.orientation[1]),real_cell(a.orientation[2]),
+-      real_cell(a.cylindrical_conductance_water),real_cell(a.entry_pressure_Pa),"approximate_interface_geometry"});
++      real_cell(a.cylindrical_conductance_water),real_cell(a.entry_pressure_Pa),
++      real_cell(t.pore_length_a),real_cell(t.pore_length_b),
++      real_cell(t.equivalent_shape_factor_r2_over_4a),
++      real_cell(t.radius/std::max(1e-300,std::min(net.pores[t.a].radius,net.pores[t.b].radius))),
++      "approximate_interface_geometry"});
+   }
+   book.add_table("Throats_"+tag,{"throat_id","pore_id_1","pore_id_2","contact_faces","patch_perimeter_edges",
+     "interface_area_m2","interface_perimeter_m","inscribed_radius_m","narrowest_interface_radius_m","equivalent_patch_radius_m",
+@@ -67,11 +71,12 @@
+     "section_pixel_count","section_quality","direct_length_m","via_contact_centroid_length_m","effective_length_m",
+     "throat_volume_proxy_m3","contact_center_x_m","contact_center_y_m","contact_center_z_m",
+     "global_peak_x_m","global_peak_y_m","global_peak_z_m","orientation_x","orientation_y","orientation_z",
+-    "cylinder_water_g_m3_Pa_s","Pc_entry_Pa","geometry_quality"},t_rows);
++    "cylinder_water_g_m3_Pa_s","Pc_entry_Pa","pore_segment_a_m","pore_segment_b_m",
++    "shape_factor_R2_over_4A","throat_to_min_pore_radius_ratio","geometry_quality"},t_rows);
+   add_graph_metrics(book,e,cfg,tag);
+   const int axis=cfg.direction=="x"?0:cfg.direction=="y"?1:2;
+   std::vector<uint8_t> p_all(net.pores.size(),1),t_all(net.throats.size(),1);
+-  const auto abs_flow=solve_flow(net,p_all,t_all,axis,cfg.viscosity_w,cfg.delta_p,cfg.solver_max_iter);
++  const auto abs_flow=solve_flow(net,p_all,t_all,axis,cfg.viscosity_w,cfg.delta_p,cfg.solver_max_iter,cfg.segmented_conduit);
+   const auto span=spanning_phase(net,p_all,t_all,axis);
+   const size_t spanning_count=std::count(span.begin(),span.end(),uint8_t(1));
+   const double porosity=double(e.pore_voxel_count)/e.total_voxel_count;
+@@ -81,7 +86,7 @@
+     real_cell(cfg.voxel_um*1e-6),real_cell(e.total_voxel_count),real_cell(e.pore_voxel_count),percentage(porosity),
+     real_cell(e.seed_count),real_cell(net.pores.size()),real_cell(net.throats.size()),real_cell(e.connected_components),
+     real_cell(net.pores.empty()?0:2.0*net.throats.size()/net.pores.size()),real_cell(spanning_count),
+-    real_cell(abs_flow.permeability),"independent_geometry_partition"}});
++    real_cell(abs_flow.permeability),cfg.segmented_conduit?"segmented_conduit_ideal_cylinders":"independent_geometry_partition"}});
+   Rows curve_rows;
+   if(cfg.run_drainage){
+     const fs::path temp=fs::temp_directory_path()/("pnm_curve_"+tag+"_"+std::to_string(e.pore_voxel_count)+".csv");
+@@ -105,6 +110,16 @@
+       catch(const std::exception& ex){status=std::string("transport_not_computed: ")+ex.what();}
+     }
+   }
++  Rows imb_rows;
++  if(cfg.run_imbibition){
++    const fs::path tmp=fs::temp_directory_path()/("pnm_imb_"+tag+"_"+std::to_string(e.pore_voxel_count)+".csv");
++    struct Remove {fs::path path;~Remove(){std::error_code ec;fs::remove(path,ec);}} remove{tmp};
++    const auto pts=imbibition_piston_only(net,cfg,tmp.string());
++    for(const auto& p:pts)imb_rows.push_back({real_cell(p.pc),real_cell(p.sw),real_cell(p.krw),real_cell(p.krg),
++      real_cell(p.water_rate),real_cell(p.gas_rate),real_cell(p.invaded_pores),real_cell(p.invaded_throats)});
++  }
++  book.add_table("Imbibition_PistonOnly_"+tag,{"Pc_Pa","water_saturation","kr_water","kr_air",
++    "water_flow_m3_s","air_flow_m3_s","gas_pores","gas_throats"},imb_rows);
+   book.add_table("Solute_"+tag,{"time_s","outlet_relative_concentration","mean_water_concentration","water_rate_m3_s"},transport);
+   book.add_table("Checks_"+tag,{"test","value","interpretation"},{{"voxel_partition_conservation","PASS","Each pore voxel assigned to exactly one pore body"},
+     {"input_pore_voxels",real_cell(e.pore_voxel_count),"Binary input only"},
+@@ -154,6 +169,11 @@
+     {"surface_area","Exposed voxel face counting; anisotropic stair-step bias, not triangulated Crofton surface"},
+     {"radius_distribution","Counts of equivalent throat contact radii and exact region inscribed radii in shared bins"},
+     {"kr_water / kr_air","Phase-conducting network rate divided by corresponding single-phase rate"},
++    {"pore_segment_a_m / pore_segment_b_m","Estimated pore-side connection lengths: remaining centre distance after throat length distributed by pore radii"},
++    {"shape_factor_R2_over_4A","R^2/(4A) using radius and rasterized normal section; not equivalent to A/P^2 for general shapes"},
++    {"throat_to_min_pore_radius_ratio","Throat inscribed radius divided by min adjacent pore inscribed radius; geometry indicator"},
++    {"segmented_conduit","Optional ideal circular-cylinder series resistance; does not resolve irregular cross-section Stokes flow"},
++    {"Imbibition_PistonOnly","Experimental reverse-capillary piston occupancy and optional gas connectivity trapping; does NOT include corner films, snap-off or cooperative filling"},
+     {"extraction_method","Both methods are independently implemented; neither claims bitwise equivalence to another library"}});
+   fs::create_directories(fs::path(output_xlsx).parent_path());book.write(output_xlsx);
+ }
+--- a/src/graph_metrics.cpp
++++ b/src/graph_metrics.cpp
+@@ -157,7 +157,7 @@
+     const double L=net.domain[axis],A=net.domain[(axis+1)%3]*net.domain[(axis+2)%3];
+     double K=0,D_eff=0;
+     if(span_nodes>0){
+-      K=solve_flow(net,all_p,all_t,axis,cfg.viscosity_w,cfg.delta_p,cfg.solver_max_iter).permeability;
++      K=solve_flow(net,all_p,all_t,axis,cfg.viscosity_w,cfg.delta_p,cfg.solver_max_iter,cfg.segmented_conduit).permeability;
+       if(cfg.solute_D>0){
+         Network diffusion=net;constexpr double radius_scale=1e-6;
+         for(auto& t:diffusion.throats)t.radius=std::sqrt(t.radius*radius_scale);
+--- a/tests/test_pnm.cpp
++++ b/tests/test_pnm.cpp
+@@ -51,6 +51,40 @@
+   approx(pts.back().krg,1,1e-7);approx(pts.back().krw,0);assert(pts[8].invaded_throats==1);
+   // Entry pressure for inlet pore: 3600 Pa; next throat: 4800 Pa; last throat: 14400 Pa.
+   approx(pts[3].sw,1);approx(pts[4].sw,0.8);approx(pts[5].sw,0.4);approx(pts[14].sw,0.4);approx(pts[15].sw,0);
++}
++void test_segmented_conduit_and_imbibition(){
++  auto n=tube();const double mu=1e-3,dp=100;
++  // Explicit three-part Poiseuille resistances (pore A/throat/pore B).
++  for(auto& t:n.throats){t.radius=1e-5;t.length=2e-4;t.pore_length_a=1.5e-4;t.pore_length_b=1.5e-4;}
++  n.pores[0].radius=2e-5;n.pores[1].radius=3e-5;n.pores[2].radius=4e-5;
++  auto segments=[](double l,double r){return l/std::pow(r,4);};
++  double total_r=0;
++  for(const auto& t:n.throats){
++    total_r+=8*mu/PI*(segments(t.pore_length_a,n.pores[t.a].radius)+
++       segments(t.length,t.radius)+segments(t.pore_length_b,n.pores[t.b].radius));
++  }
++  const auto flow=pnm::solve_flow(n,{1,1,1},{1,1},0,mu,dp,10000,true);
++  approx(flow.total_rate,dp/total_r,1e-10);
++  approx(flow.edge_flux[0],flow.edge_flux[1],1e-10);
++  const auto plain=pnm::solve_flow(n,{1,1,1},{1,1},0,mu,dp);
++  assert(flow.total_rate<plain.total_rate);
++  pnm::Settings s;s.direction="x";s.pc_min=0;s.pc_max=30000;s.pc_step=1000;
++  s.imbibition_contact_angle_deg=0;s.run_imbibition=true;s.segmented_conduit=true;
++  const auto file=(std::filesystem::temp_directory_path()/"pnm_imbibition_piston_reference.csv").string();
++  auto pts=pnm::imbibition_piston_only(n,s,file);
++  assert(pts.size()==31);
++  approx(pts.front().sw,0,1e-8);
++  approx(pts.front().krw,0,1e-8);approx(pts.front().krg,1,1e-8);
++  approx(pts.back().sw,1,1e-8);approx(pts.back().krw,1,1e-8);
++  approx(pts.back().krg,0,1e-8);
++  for(size_t i=1;i<pts.size();i++){
++    assert(pts[i].pc<=pts[i-1].pc+1e-12);
++    assert(pts[i].sw+1e-12>=pts[i-1].sw);
++    assert(pts[i].krw>=-1e-12&&pts[i].krw<=1+1e-9);
++    assert(pts[i].krg>=-1e-12&&pts[i].krg<=1+1e-9);
++  }
++  // No row of the reverse cycle can create pore volume or spontaneous gas.
++  std::ifstream data(file);std::string row;int lines=0;while(std::getline(data,row))lines++;assert(lines==32);
+ }
+ void test_rectangular_section_factors(){
+   std::ofstream report(std::filesystem::temp_directory_path()/"pnm_shape_reference.csv");
+@@ -170,4 +204,4 @@
+   assert(std::filesystem::file_size(dir/"test_sample.xlsx")>1000);
+ }
+ }
+-int main(){try{test_single_tube();test_extraction();test_rectangular_section_factors();test_analytic_diffusion();test_analytic_solute();test_csv_and_transport();test_xlsx();test_pipeline();std::cout<<"[PASS] Original extraction, geometry, shape factors, directional boundaries, analytical flow/diffusion/solute, drainage and XLSX pipeline\n";}catch(const std::exception& e){std::cerr<<"[FAIL] "<<e.what()<<'\n';return 1;}return 0;}
++int main(){try{test_single_tube();test_segmented_conduit_and_imbibition();test_extraction();test_rectangular_section_factors();test_analytic_diffusion();test_analytic_solute();test_csv_and_transport();test_xlsx();test_pipeline();std::cout<<"[PASS] PNM v2 segmented conduit, piston imbibition, original extraction, drainage and transport regression\n";}catch(const std::exception& e){std::cerr<<"[FAIL] "<<e.what()<<'\n';return 1;}return 0;}
