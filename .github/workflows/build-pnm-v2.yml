@@ -1,0 +1,64 @@
+name: Build PNM v2 native CUDA (Private Validation)
+on:
+  push:
+    branches: [feature-pnm-physics-v2]
+    paths:
+      - 'private_patches/pnm_v2_geometry_piston.patch'
+      - '.github/workflows/build-pnm-v2.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  windows-native-cuda:
+    runs-on: windows-2022
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install NVIDIA CUDA compiler
+        uses: Jimver/cuda-toolkit@v0.2.36
+        with:
+          cuda: '12.8.1'
+          method: 'network'
+          sub-packages: '["nvcc", "cudart", "visual_studio_integration"]'
+          use-github-cache: true
+      - name: Decrypt and apply tested patch inside ephemeral runner
+        shell: bash
+        env:
+          PNM_BUILD_KEY: ${{ secrets.PNM_BUILD_KEY }}
+        run: |
+          set -euo pipefail
+          test -n "${PNM_BUILD_KEY:-}"
+          mkdir -p .build-private
+          openssl enc -d -aes-256-cbc -pbkdf2 -iter 200000 -in .private/pnm/source.enc -out .build-private/source.tar.gz -pass env:PNM_BUILD_KEY
+          tar -xzf .build-private/source.tar.gz -C .build-private
+          rm .build-private/source.tar.gz
+          git apply --check --directory=.build-private private_patches/pnm_v2_geometry_piston.patch
+          git apply --directory=.build-private private_patches/pnm_v2_geometry_piston.patch
+      - name: Configure Windows build
+        shell: pwsh
+        run: cmake -S .build-private -B build-v2 -A x64
+      - name: Compile and run all reference tests
+        shell: pwsh
+        run: |
+          cmake --build build-v2 --config Release --target pnm_test --parallel
+          & .\build-v2\Release\pnm_test.exe
+          if ($LASTEXITCODE -ne 0) { throw 'PNM v2 reference suite failed' }
+      - name: Compile standalone Windows CUDA executable
+        shell: pwsh
+        run: |
+          cmake --build build-v2 --config Release --target SoilPoreNetworkCUDA --parallel
+          if (!(Test-Path build-v2/Release/SoilPoreNetworkCUDA.exe)) { throw 'Missing PNM v2 EXE' }
+      - name: Package only EXE and editable settings
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force pnm-v2-release | Out-Null
+          Copy-Item build-v2/Release/SoilPoreNetworkCUDA.exe pnm-v2-release/
+          Copy-Item config_pnm.txt pnm-v2-release/
+          Copy-Item run_pnm.bat pnm-v2-release/
+      - name: Upload EXE-only private verification artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: PNM-v2-Windows-CUDA-EXE-Experimental
+          path: pnm-v2-release/*
+          retention-days: 30
+          if-no-files-found: error
