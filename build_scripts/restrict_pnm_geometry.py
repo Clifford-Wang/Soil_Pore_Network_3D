@@ -52,8 +52,8 @@ pipeline.write_text(text,encoding="utf-8")
 
 graph=src/"graph_metrics.cpp"
 text=graph.read_text(encoding="utf-8")
-beg='   Rows a_rows;std::array<double,3> permeability{},deff{},tortuosity{};'
-end='   std::vector<double> pore_ir,pore_er,pore_eq,throat_r,throat_area,throat_len;'
+beg='  Rows a_rows;std::array<double,3> permeability{},deff{},tortuosity{};'
+end='  std::vector<double> pore_ir,pore_er,pore_eq,throat_r,throat_area,throat_len;'
 assert text.count(beg)==1 and text.count(end)==1
 a=text.index(beg);b=text.index(end,a)
 replacement='''   Rows a_rows;
