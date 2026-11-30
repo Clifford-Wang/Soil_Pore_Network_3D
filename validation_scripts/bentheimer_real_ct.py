@@ -21,16 +21,43 @@ assert abs(source_pores/vol.size-0.1938)<0.005
 print("[UPSTREAM] source 200^3",source_pores,"porosity",source_pores/vol.size,flush=True)
 runs=[]
 # small first, followed by more representative 64-cubed volume.
-for n in (40,64):
-  cut=np.ascontiguousarray(vol[:n,:n,:n])
+def choose_spanning_subvolume(n):
+  # Search the full authentic 200-cubed CT for a representative z-spanning block.
+  # The corner crops are unsuitable because they contain very little pore space.
+  stride=16 if n<=96 else 12
+  offsets=list(range(0,201-n,stride))
+  if offsets[-1]!=200-n:offsets.append(200-n)
+  ranked=[]
+  for z in offsets:
+    for y in offsets:
+      for x in offsets:
+        count=np.count_nonzero(vol[z:z+n,y:y+n,x:x+n]==0)
+        ranked.append((count,z,y,x))
+  ranked.sort(reverse=True)
+  structure=ndi.generate_binary_structure(3,1)
+  for count,z,y,x in ranked[:150]:
+    candidate=np.ascontiguousarray(vol[z:z+n,y:y+n,x:x+n])
+    mask=candidate==0
+    labels,num=ndi.label(mask,structure=structure)
+    spanning=set(np.unique(labels[0,:,:])) & set(np.unique(labels[-1,:,:]))
+    spanning.discard(0)
+    if spanning:
+      return candidate,(z,y,x),int(count),len(spanning)
+  raise RuntimeError(f"No z-spanning candidate found in Bentheimer200 for size {n}")
+
+for n in (96,128):
+  cut,offset,preferred_count,zspan=choose_spanning_subvolume(n)
+  print("[SELECTED SPANNING CROP]",n,offset,preferred_count,zspan,flush=True)
   pores=cut==0
   count=int(pores.sum());ratio=float(pores.mean())
+  assert count==preferred_count
   structure=ndi.generate_binary_structure(3,1) # 6-neighbour
   cc,ncomp=ndi.label(pores,structure=structure)
   # explicit spanning reference on voxel connectivity, no PNM involved
   span={axis:int(len(set(np.unique(np.take(cc,0,axis=axis))).intersection(
       set(np.unique(np.take(cc,-1,axis=axis))))-{0})>0)
       for axis in range(3)}
+  assert span[0]==1,"Selected CT volume must have z-spanning pores"
   input_dir=root/f"input_{n}";input_dir.mkdir(exist_ok=True)
   txt=input_dir/"Bentheimer.txt"
   # Volume is z,y,x and C flatten is x fastest, as source specifies.
@@ -66,13 +93,17 @@ for n in (40,64):
         val=float(row[cols[key]])
         assert np.isfinite(val) and -1e-8<=val<=1+1e-6,(n,suffix,key,val)
     dirs=list(book[f"Directions_{suffix}"].values)
+    h=dirs[0]; dirm={row[0]:dict(zip(h,row)) for row in dirs[1:]}
+    assert int(float(dirm["z"]["spanning_pores"]))>0,(n,suffix,"lost z spanning")
+    assert float(dirm["z"]["K_abs_m2"])>0,(n,suffix,"invalid K")
     summary.append({"extractor":suffix,"pore_voxels":int(float(d["pore_voxels"])),
         "porosity_pct":float(d["porosity_pct"]),"n_pores":int(float(d["pore_count"])),
         "n_throats":int(float(d["throat_count"])),
+        "K_z_m2":float(dirm["z"]["K_abs_m2"]),
         "n_imbibition_steps":len(saturation),
         "sw_initial":saturation[0],"sw_final":saturation[-1]})
   book.close()
-  result={"image":"Bentheimer200","crop":[n,n,n],"voxel_um":3.0035,
+  result={"image":"Bentheimer200","crop":[n,n,n],"offset_zyx":offset,"voxel_um":3.0035,
       "source_url":url,"source_full_porosity":source_pores/(200**3),
       "source_crop_porosity":ratio,"source_crop_pore_voxels":count,
       "source_6connected_components":int(ncomp),"source_6connected_spanning_zyx":span,
