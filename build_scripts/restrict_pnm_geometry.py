@@ -17,7 +17,7 @@ needle='"cylinder_water_g_m3_Pa_s","Pc_entry_Pa","geometry_quality"'
 assert text.count(needle)==1
 text=text.replace(needle,'"geometry_quality"')
 # Remove all flow, drainage and transport calculations from sample processing.
-begin='   const int axis=cfg.direction=="x"?0:cfg.direction=="y"?1:2;'
+begin='  const int axis=cfg.direction=="x"?0:cfg.direction=="y"?1:2;'
 end='\n}\n}\n\nvoid run_sample('
 assert text.count(begin)==1 and text.count(end)==1
 a=text.index(begin)
