@@ -33,7 +33,7 @@ jobs:
         shell: pwsh
         working-directory: build/fvm_source
         run: |
-          python -m PyInstaller --noconfirm --clean --onefile --console --name LBM_Melting_MRT_FVM --collect-all taichi --collect-all pyevtk --hidden-import=openpyxl --hidden-import=llvmlite --hidden-import=numpy --hidden-import=MRT --hidden-import=Thermal fvm_entry.py
+          python -m PyInstaller --noconfirm --clean --onefile --console --name LBM_Melting_MRT_FVM --collect-all taichi --collect-all pyevtk --hidden-import=openpyxl --hidden-import=llvmlite --hidden-import=numpy --hidden-import=MRT --hidden-import=Thermal --add-data 'MRT.py;private_src' --add-data 'Thermal.py;private_src' --add-data 'main_thaw.py;private_src' fvm_entry.py
           if (!(Test-Path dist/LBM_Melting_MRT_FVM.exe)) { throw 'EXE was not produced' }
       - name: Check EXE entry and 72-hour startup guard
         shell: pwsh
