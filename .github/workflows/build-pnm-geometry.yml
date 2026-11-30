@@ -1,0 +1,61 @@
+name: Build PNM Geometry-Only EXE (Private)
+on:
+  push:
+    branches: [pnm-geometry-only-rebuild]
+    paths:
+      - '.github/workflows/build-pnm-geometry.yml'
+  workflow_dispatch:
+
+permissions: {contents: read}
+jobs:
+  build:
+    runs-on: windows-2022
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Unpack encrypted source in the ephemeral private runner
+        shell: bash
+        env:
+          PNM_BUILD_KEY: ${{ secrets.PNM_BUILD_KEY }}
+        run: |
+          set -euo pipefail
+          test -n "${PNM_BUILD_KEY:-}"
+          mkdir -p .build-private
+          openssl enc -d -aes-256-cbc -pbkdf2 -iter 200000 -in .private/pnm/source.enc -out .build-private/source.tar.gz -pass env:PNM_BUILD_KEY
+          tar -xzf .build-private/source.tar.gz -C .build-private
+          test -s .build-private/src/pipeline.cpp
+          test -s .build-private/src/graph_metrics.cpp
+      - name: Strictly restrict numerical calculations to pore geometry and graph topology
+        shell: pwsh
+        run: |
+          python build_scripts/restrict_pnm_geometry.py .build-private
+      - name: Compile native C++ geometry-only model and reference tests
+        shell: pwsh
+        run: |
+          cmake -S .build-private -B build-pnm-geo -A x64
+          cmake --build build-pnm-geo --config Release --target pnm_test SoilPoreNetworkGeometry --parallel
+          & .\build-pnm-geo\Release\pnm_test.exe
+          if ($LASTEXITCODE -ne 0) { throw 'Geometry reference tests failed' }
+          if (!(Test-Path build-pnm-geo/Release/SoilPoreNetworkGeometry.exe)) { throw 'No geometry EXE' }
+      - name: Standalone Excel scope and geometry smoke test
+        shell: pwsh
+        run: |
+          python -m pip install openpyxl
+          python build_scripts/test_geometry_only.py .\build-pnm-geo\Release\SoilPoreNetworkGeometry.exe
+      - name: Prepare EXE-only artifact
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force release-pnm-geo | Out-Null
+          Copy-Item build-pnm-geo/Release/SoilPoreNetworkGeometry.exe release-pnm-geo/
+          Copy-Item config_pnm_geometry.txt release-pnm-geo/
+          Copy-Item run_pnm_geometry.bat release-pnm-geo/
+      - name: Upload verified executable only (no C++ or Python source)
+        uses: actions/upload-artifact@v4
+        with:
+          name: PNM-Geometry-Only-Windows-EXE-72h
+          path: release-pnm-geo/*
+          retention-days: 90
+          if-no-files-found: error
