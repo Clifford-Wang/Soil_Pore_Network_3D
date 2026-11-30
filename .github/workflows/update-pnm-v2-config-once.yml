@@ -1,0 +1,22 @@
+name: Update PNM v2 release configuration after benchmark
+on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/update-pnm-v2-config-once.yml'
+permissions: {contents: write}
+jobs:
+  update:
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Replace only the EXE's companion config, not binary or source
+        shell: bash
+        run: |
+          set -euo pipefail
+          grep '^segmented_conduit=false' Pore_Network/release/config_pnm_v2.txt
+          gh release upload pnm-v2-experimental-72h Pore_Network/release/config_pnm_v2.txt \
+            --repo "$GITHUB_REPOSITORY" --clobber
+          gh release view pnm-v2-experimental-72h --repo "$GITHUB_REPOSITORY"
