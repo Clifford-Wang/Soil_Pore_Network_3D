@@ -2,6 +2,12 @@
 
 该模块采用与 `Soil_LBM` 相同的发布目录：`release/` 存放 Windows EXE、配置文件和 BAT；说明文档及数值验证单独保存。
 
+## 新功能 v2（试验版）
+
+[下载 PNM v2 Windows EXE](release/SoilPoreNetworkCUDA_v2.exe) · [配置](release/config_pnm_v2.txt) · [BAT](release/run_pnm_v2.bat) · [v2 物理机制和验证范围](PNM_V2.md)
+
+v2 新增可选孔体–喉道–孔体三段水力阻力、两种截面形状因子、孔喉收缩比以及**活塞式近似**排水后反向渗吸；保留完整功能版的单相渗透率、一次排水、相对渗透率、扩散与溶质功能。**尚未实现**角隅液膜、snap-off 和协同孔体充填，也未通过真实 CT 渗吸曲线的独立定量验证。原版 EXE 继续保留。
+
 ## 完整功能版
 
 [下载完整功能 EXE（72 小时试用）](release/SoilPoreNetworkCUDA.exe) · [GitHub Release](https://github.com/Clifford-Wang/Soil_Pore_Network_3D/releases/tag/native-cuda-72h)
