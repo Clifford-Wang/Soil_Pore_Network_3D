@@ -1,0 +1,5 @@
+numpy>=1.26,<3
+taichi==1.7.3
+pyevtk>=1.6.0
+openpyxl>=3.1
+pyinstaller>=6.11,<7
