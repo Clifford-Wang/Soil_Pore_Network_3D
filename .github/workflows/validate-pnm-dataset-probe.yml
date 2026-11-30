@@ -1,0 +1,28 @@
+name: PNM v2 public Jangda data preflight
+on:
+  push:
+    branches: [validate-pnm-v2-public-data]
+    paths:
+      - 'validation_scripts/probe_jangda.py'
+      - '.github/workflows/validate-pnm-dataset-probe.yml'
+  workflow_dispatch:
+permissions: {contents: read}
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - name: Download segmented CT, pore and throat references
+        run: python3 validation_scripts/probe_jangda.py
+      - name: Print source README metadata
+        shell: bash
+        run: |
+          if [ -s public_bench_data/00_Readme.pdf ]; then
+            pdftotext -layout public_bench_data/00_Readme.pdf - | head -180 || true
+          fi
+      - uses: actions/upload-artifact@v4
+        with:
+          name: pnm-jangda-preflight-report
+          path: dataset_probe_results.json
+          retention-days: 7
