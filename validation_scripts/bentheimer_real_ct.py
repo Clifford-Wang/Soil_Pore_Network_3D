@@ -20,34 +20,12 @@ source_pores=int(np.count_nonzero(vol==0))
 assert abs(source_pores/vol.size-0.1938)<0.005
 print("[UPSTREAM] source 200^3",source_pores,"porosity",source_pores/vol.size,flush=True)
 runs=[]
-# small first, followed by more representative 64-cubed volume.
-def choose_spanning_subvolume(n):
-  # Search the full authentic 200-cubed CT for a representative z-spanning block.
-  # The corner crops are unsuitable because they contain very little pore space.
-  stride=16 if n<=96 else 12
-  offsets=list(range(0,201-n,stride))
-  if offsets[-1]!=200-n:offsets.append(200-n)
-  ranked=[]
-  for z in offsets:
-    for y in offsets:
-      for x in offsets:
-        count=np.count_nonzero(vol[z:z+n,y:y+n,x:x+n]==0)
-        ranked.append((count,z,y,x))
-  ranked.sort(reverse=True)
-  structure=ndi.generate_binary_structure(3,1)
-  for count,z,y,x in ranked[:150]:
-    candidate=np.ascontiguousarray(vol[z:z+n,y:y+n,x:x+n])
-    mask=candidate==0
-    labels,num=ndi.label(mask,structure=structure)
-    spanning=set(np.unique(labels[0,:,:])) & set(np.unique(labels[-1,:,:]))
-    spanning.discard(0)
-    if spanning:
-      return candidate,(z,y,x),int(count),len(spanning)
-  raise RuntimeError(f"No z-spanning candidate found in Bentheimer200 for size {n}")
-
-for n in (96,128):
-  cut,offset,preferred_count,zspan=choose_spanning_subvolume(n)
-  print("[SELECTED SPANNING CROP]",n,offset,preferred_count,zspan,flush=True)
+# Use the ENTIRE 200 x 200 x 200 CT image, without cropping or selection.
+for n in (200,):
+  cut=vol
+  offset=(0,0,0)
+  preferred_count=source_pores
+  print("[FULL 200^3 VOLUME]",n,offset,preferred_count,flush=True)
   pores=cut==0
   count=int(pores.sum());ratio=float(pores.mean())
   assert count==preferred_count
@@ -57,16 +35,19 @@ for n in (96,128):
   span={axis:int(len(set(np.unique(np.take(cc,0,axis=axis))).intersection(
       set(np.unique(np.take(cc,-1,axis=axis))))-{0})>0)
       for axis in range(3)}
-  assert span[0]==1,"Selected CT volume must have z-spanning pores"
+  assert span[0]==1,"Full 200^3 CT must contain z-spanning pore voxels"
   input_dir=root/f"input_{n}";input_dir.mkdir(exist_ok=True)
   txt=input_dir/"Bentheimer.txt"
   # Volume is z,y,x and C flatten is x fastest, as source specifies.
+  # vectorized streaming avoids 8 million Python write calls
   with txt.open("w") as f:
-    for v in cut.ravel(order="C"): f.write("0\n" if v==0 else "1\n")
+    for slab in cut:
+      line=np.where(slab.ravel(order="C")==0,"0","1")
+      f.write("\n".join(line.tolist())+"\n")
   out=root/f"Bentheimer_{n}_v2.xlsx"
   exe=Path("benchmark_bentheimer/pnm_bench").resolve()
   run=subprocess.run([str(exe),str(txt.resolve()),str(out.resolve()),str(n)],text=True,
-                      stdout=subprocess.PIPE,stderr=subprocess.STDOUT,timeout=1100)
+                      stdout=subprocess.PIPE,stderr=subprocess.STDOUT,timeout=3000)
   print("[MODEL]",n,run.returncode,run.stdout[-4000:],flush=True)
   if run.returncode!=0:raise RuntimeError(f"v2 model failed on {n}^3 real CT")
   assert out.is_file() and out.stat().st_size>1000
@@ -110,6 +91,6 @@ for n in (96,128):
       "upstream_gzip_sha256":hashlib.sha256(raw.read_bytes()).hexdigest(),
       "results":summary}
   runs.append(result)
-  print("[PASS REAL CT]",json.dumps(result),flush=True)
+  print("[PASS FULL 200^3 REAL CT]",json.dumps(result),flush=True)
 Path("bentheimer_real_ct_validation.json").write_text(json.dumps(runs,indent=2))
 print("[PASS] Genuine open CT volume and model outputs quantitatively checked, no experimental water-retention claims",flush=True)
