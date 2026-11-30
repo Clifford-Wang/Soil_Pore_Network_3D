@@ -1,10 +1,12 @@
 # Soil Pore Network 3D | 孔隙网络提取与多物理过程模拟
 
+**模块入口：[Pore_Network/](Pore_Network/README.md)。** 按 Soil_LBM 发布结构组织：`Pore_Network/release/` 只放 EXE、配置及 BAT。验证材料仍在 `Validation/`。
+
 面向三维 X-ray micro-CT 分割图像的 Windows 原生孔隙网络模型。提供孔隙网络提取、几何与拓扑表征、单相绝对渗透率、毛管排水、两相相对渗透率、网络扩散及溶质运移。公开发行文件为 EXE、配置及使用说明；不公开 C++/CUDA 求解源码。
 
 ## 完整功能版（CUDA，推荐需要渗透率与输运计算的用户）
 
-**[下载 SoilPoreNetworkCUDA.exe](https://github.com/Clifford-Wang/Soil_Pore_Network_3D/releases/download/native-cuda-72h/SoilPoreNetworkCUDA.exe)**
+**[下载 SoilPoreNetworkCUDA.exe](Pore_Network/release/SoilPoreNetworkCUDA.exe)**（或 [GitHub Release](https://github.com/Clifford-Wang/Soil_Pore_Network_3D/releases/tag/native-cuda-72h)）
 
 [完整功能版下载页：EXE、config_pnm.txt、run_pnm.bat](https://github.com/Clifford-Wang/Soil_Pore_Network_3D/releases/tag/native-cuda-72h)
 
