@@ -28,7 +28,9 @@ gravity_m_s2=0
 
 # EXPERIMENTAL PNM V2: independent quantitative CT validation is pending.
 # Three-part idealized pore-throat-pore conduit resistances (requires v2 EXE).
-segmented_conduit=true
+# Validation note: on Bentheimer200 all CT-derived pore-side lengths were zero;
+# do not claim the three-segment resistance improves permeability yet.
+segmented_conduit=false
 # Simplified piston-only reverse injection, NO corner films or snap-off.
 run_imbibition=true
 enable_gas_trapping=true
