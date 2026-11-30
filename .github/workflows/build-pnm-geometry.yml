@@ -4,6 +4,9 @@ on:
     branches: [pnm-geometry-only-rebuild]
     paths:
       - '.github/workflows/build-pnm-geometry.yml'
+      - 'build_scripts/**'
+      - 'config_pnm_geometry.txt'
+      - 'run_pnm_geometry.bat'
   workflow_dispatch:
 
 permissions: {contents: read}
