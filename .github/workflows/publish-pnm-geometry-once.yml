@@ -1,0 +1,37 @@
+name: Publish verified PNM geometry-only EXE to original repository
+on:
+  push:
+    branches: [pnm-geometry-only-rebuild]
+    paths: ['.github/workflows/publish-pnm-geometry-once.yml']
+  workflow_dispatch:
+permissions:
+  actions: read
+  contents: write
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Retrieve verified EXE from successful build run
+        shell: bash
+        run: |
+          set -euo pipefail
+          gh run download 46351920004 --repo Clifford-Wang/Soil_Pore_Network_3D --name PNM-Geometry-Only-Windows-EXE-72h --dir bundle
+          test -s bundle/SoilPoreNetworkGeometry.exe
+          test -s bundle/config_pnm_geometry.txt
+          test -s bundle/run_pnm_geometry.bat
+          ls -lh bundle/
+      - name: Publish EXE-only release in Soil_Pore_Network_3D
+        shell: bash
+        run: |
+          set -euo pipefail
+          gh release create geometry-only-72h \
+            bundle/SoilPoreNetworkGeometry.exe \
+            bundle/config_pnm_geometry.txt \
+            bundle/run_pnm_geometry.bat \
+            --repo Clifford-Wang/Soil_Pore_Network_3D \
+            --target main \
+            --title "PNM Geometry & Topology — Windows x64 (72-hour trial)" \
+            --notes "Validated geometry/topology-only executable. Removes hydraulic, drainage, relative permeability, diffusion, and solute transport calculations and columns. Watershed and maximal-sphere marker extraction; each sample yields one XLSX. Passed native Windows reference suite and 57-voxel geometry/XLSX smoke test. This Windows x64 C++ executable does not require CUDA. The 72-hour local trial starts on first execution. No numerical source is distributed."
