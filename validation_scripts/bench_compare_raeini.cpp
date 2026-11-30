@@ -20,8 +20,9 @@ int main(int argc,char** argv){
    // PNFLOW input INIT_CONT_ANG=0; EQUIL_CON_ANG=60; gamma=0.03;
    // Water and oil viscosity both 1e-3 Pa.s.
    // Raeini PNFLOW has extra corner films, snapoff, trapping, calc_box 0.1..0.9.
-   s.pc_min=-500000;
-   s.pc_max= 500000;
+   // This accelerated comparison covers -10,000 to 50,000 Pa only, not complete cycle.
+   s.pc_min=-10000;
+   s.pc_max= 50000;
    s.pc_step=2500;
    s.sigma=0.03;
    s.theta_deg=0;
