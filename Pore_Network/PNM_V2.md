@@ -2,6 +2,14 @@
 
 This is a **research-stage** extension of the existing Windows native CUDA PNM. It is not a complete implementation of Raeini pnflow. The original `SoilPoreNetworkCUDA.exe` remains unchanged.
 
+## Important validation update (2026-11-30)
+
+A full 200³ Bentheimer sandstone CT benchmark found that **all extracted pore-side conduit lengths equal zero** for both Watershed (45,750 throats) and maximal sphere (17,215 throats). Therefore `segmented_conduit=true` produces the same computed permeability as the original throat-only formulation in this CT volume. Although the synthetic three-resistance unit test passes, **the added CT-resolved three-part conduit feature is not working as intended on this real network**. Do not claim that it improves the absolute permeability.
+
+The separate piston-only imbibition model also differs substantially from Raeini PNFLOW, because films, snap-off, cooperative filling and network treatment are not matched. See the [measured reference comparison](../Validation/Bentheimer200_vs_Raeini.md).
+
+**Recommended for the current v2 EXE:** leave `segmented_conduit=false` for quantitative reporting until the geometric interface-length definition is fixed and revalidated. The old solver's real-CT permeability is itself not independently validated.
+
 ## Added features
 
 1. `segmented_conduit=true` uses three ideal circular-cylinder resistances in series — pore segment A, throat segment, pore segment B — in the network pressure solver, with lengths estimated from the centre distance and the pore radii. `false` preserves the original throat-only calculation.
